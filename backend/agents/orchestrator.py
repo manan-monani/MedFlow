@@ -33,11 +33,16 @@ class PipelineState(TypedDict):
     diagnoses: Optional[dict]
     guideline_results: Optional[dict]
     imaging_results: Optional[dict]
+    hear_results: Optional[dict]
 
     # Imaging input
     has_imaging: bool
     image_base64: Optional[str]
     imaging_modality: str
+
+    # Lung audio input (HeAR)
+    has_audio: bool
+    audio_base64: Optional[str]
 
     # Metadata
     current_agent: str
@@ -164,17 +169,19 @@ async def guideline_node(state: PipelineState) -> dict:
 
 
 async def imaging_node(state: PipelineState) -> dict:
-    """Node 4: Run the Imaging Agent (conditional — only if image is provided)."""
+    """Node 4: Run the Imaging Agent (conditional — only if image or audio is provided)."""
     logger.info("Pipeline: Running Imaging Agent")
 
     callback = state.get("status_callback")
     if callback:
-        await callback("imaging", "running", "Analyzing medical image...")
+        await callback("imaging", "running", "Analyzing medical image/audio...")
 
     image_b64 = state.get("image_base64")
-    if not image_b64:
+    audio_b64 = state.get("audio_base64")
+
+    if not image_b64 and not audio_b64:
         if callback:
-            await callback("imaging", "skipped", "No image provided")
+            await callback("imaging", "skipped", "No image or audio provided")
         return {"current_agent": "done"}
 
     try:
@@ -187,18 +194,25 @@ async def imaging_node(state: PipelineState) -> dict:
             image_base64=image_b64,
             modality=state.get("imaging_modality", "chest_xray"),
             clinical_context=clinical_context,
+            audio_base64=audio_b64,
         )
 
         completed = state.get("completed_agents", []) + ["imaging"]
 
+        impression_text = result.impression[:100] if result.impression else "Analysis complete"
         if callback:
-            await callback("imaging", "completed", result.impression[:100])
+            await callback("imaging", "completed", impression_text)
 
-        return {
+        return_state = {
             "imaging_results": result.model_dump(),
             "current_agent": "done",
             "completed_agents": completed,
         }
+
+        if result.hear_result:
+            return_state["hear_results"] = result.hear_result.model_dump() if hasattr(result.hear_result, 'model_dump') else result.hear_result
+
+        return return_state
 
     except Exception as e:
         logger.error(f"Imaging node error: {e}")
@@ -209,8 +223,9 @@ async def imaging_node(state: PipelineState) -> dict:
 
 
 def should_run_imaging(state: PipelineState) -> str:
-    """Conditional edge: only run imaging if an image was provided."""
-    if state.get("has_imaging") and state.get("image_base64"):
+    """Conditional edge: only run imaging if an image or lung audio was provided."""
+    if (state.get("has_imaging") and state.get("image_base64")) or \
+       (state.get("has_audio") and state.get("audio_base64")):
         return "imaging"
     return "end"
 
@@ -274,6 +289,7 @@ async def run_pipeline(
     chief_complaint: str = "",
     image_base64: str = None,
     imaging_modality: str = "chest_xray",
+    audio_base64: str = None,
     status_callback=None,
 ) -> dict:
     """
@@ -285,6 +301,7 @@ async def run_pipeline(
         chief_complaint: Initial chief complaint
         image_base64: Optional base64-encoded medical image
         imaging_modality: Type of medical image
+        audio_base64: Optional base64-encoded lung audio (WAV) for HeAR analysis
         status_callback: Async function(agent_name, status, message) for real-time updates
 
     Returns:
@@ -302,9 +319,12 @@ async def run_pipeline(
         "diagnoses": None,
         "guideline_results": None,
         "imaging_results": None,
+        "hear_results": None,
         "has_imaging": image_base64 is not None,
         "image_base64": image_base64,
         "imaging_modality": imaging_modality,
+        "has_audio": audio_base64 is not None,
+        "audio_base64": audio_base64,
         "current_agent": "scribe",
         "completed_agents": [],
         "errors": [],

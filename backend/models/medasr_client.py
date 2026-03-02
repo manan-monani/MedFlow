@@ -1,13 +1,12 @@
 """
 MedASR API Client
 Connects to Google's MedASR model for medical-grade speech-to-text.
-Falls back to basic transcription if MedASR is unavailable.
+Supports HuggingFace (dev) and Vertex AI Model Garden (production).
 """
 
 import logging
 import base64
 from typing import Optional
-from huggingface_hub import AsyncInferenceClient
 from config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -23,18 +22,30 @@ class MedASRClient:
         settings = get_settings()
         self.model_id = settings.MEDASR_MODEL_ID
         self.enabled = settings.ENABLE_MEDASR
-        endpoint = settings.MEDASR_ENDPOINT or None
+        self.backend = settings.MODEL_BACKEND
 
-        if self.enabled:
-            self.client = AsyncInferenceClient(
+        if not self.enabled:
+            self.hf_client = None
+            self.vertex_client = None
+            logger.info("MedASR disabled — using browser Web Speech API transcription")
+            return
+
+        if self.backend == "vertex_ai":
+            from models.vertex_ai_base import VertexAIClient
+            self.vertex_client = VertexAIClient()
+            self.vertex_endpoint_id = settings.VERTEX_MEDASR_ENDPOINT_ID
+            self.hf_client = None
+            logger.info(f"MedASR client initialized: Vertex AI (endpoint={self.vertex_endpoint_id})")
+        else:
+            from huggingface_hub import AsyncInferenceClient
+            endpoint = settings.MEDASR_ENDPOINT or None
+            self.hf_client = AsyncInferenceClient(
                 model=endpoint or self.model_id,
                 token=settings.HF_TOKEN,
             )
+            self.vertex_client = None
             mode = "Dedicated Endpoint" if endpoint else "Serverless API"
             logger.info(f"MedASR client initialized: {self.model_id} ({mode})")
-        else:
-            self.client = None
-            logger.info("MedASR disabled — using browser Web Speech API transcription")
 
     async def transcribe(self, audio_bytes: bytes) -> dict:
         """
@@ -46,7 +57,7 @@ class MedASRClient:
         Returns:
             Dict with 'text' (transcribed text) and 'model' (which model was used)
         """
-        if not self.enabled or self.client is None:
+        if not self.enabled or (self.hf_client is None and self.vertex_client is None):
             return {
                 "text": "",
                 "model": "browser_webspeech",
@@ -54,9 +65,16 @@ class MedASRClient:
             }
 
         try:
-            result = await self.client.automatic_speech_recognition(audio_bytes)
-
-            transcript = result.text if hasattr(result, 'text') else str(result)
+            if self.vertex_client:
+                audio_b64 = base64.b64encode(audio_bytes).decode("utf-8")
+                result = await self.vertex_client.predict(
+                    endpoint_id=self.vertex_endpoint_id,
+                    instances=[{"audio_bytes": {"b64": audio_b64}}],
+                )
+                transcript = result.get("predictions", [{}])[0].get("text", "") if isinstance(result, dict) else str(result)
+            else:
+                result = await self.hf_client.automatic_speech_recognition(audio_bytes)
+                transcript = result.text if hasattr(result, 'text') else str(result)
             logger.info(f"MedASR transcription: {len(transcript)} chars")
 
             return {

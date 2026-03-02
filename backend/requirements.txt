@@ -7,9 +7,14 @@ pydantic-settings==2.7.1
 
 # AI / LLM
 huggingface-hub==0.27.1
-langchain==0.3.14
-langchain-huggingface==0.1.2
-langgraph==0.2.60
+langchain>=0.3.14
+langchain-huggingface>=0.1.2
+langgraph>=0.2.60
+langchain-core>=0.3.63
+
+# Google Cloud / Vertex AI
+google-auth==2.37.0
+google-cloud-aiplatform==1.75.0
 
 # FHIR
 fhir.resources==7.1.0
@@ -25,6 +30,10 @@ python-multipart==0.0.20
 
 # Image processing
 Pillow==11.1.0
+
+# Audio processing (for HeAR)
+scipy==1.14.1
+numpy==2.1.3
 
 # Testing
 pytest==8.3.4

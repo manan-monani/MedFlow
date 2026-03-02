@@ -1,0 +1,77 @@
+{
+  "family": "medflow-backend",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "1024",
+  "memory": "2048",
+  "executionRoleArn": "arn:aws:iam::ACCOUNT_ID:role/ecsTaskExecutionRole",
+  "taskRoleArn": "arn:aws:iam::ACCOUNT_ID:role/medflowTaskRole",
+  "containerDefinitions": [
+    {
+      "name": "medflow-backend",
+      "image": "ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/medflow-backend:latest",
+      "portMappings": [
+        {
+          "containerPort": 8000,
+          "protocol": "tcp"
+        }
+      ],
+      "environment": [
+        { "name": "MODEL_BACKEND", "value": "vertex_ai" },
+        { "name": "GCP_LOCATION", "value": "us-central1" },
+        { "name": "ENABLE_MEDASR", "value": "false" },
+        { "name": "ENABLE_IMAGING", "value": "true" },
+        { "name": "ENABLE_HEAR", "value": "true" },
+        { "name": "ENABLE_FHIR_EXPORT", "value": "true" }
+      ],
+      "secrets": [
+        {
+          "name": "HF_TOKEN",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:medflow/hf-token"
+        },
+        {
+          "name": "GCP_PROJECT_ID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:medflow/gcp-project-id"
+        },
+        {
+          "name": "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:medflow/gcp-sa-key"
+        },
+        {
+          "name": "VERTEX_MEDGEMMA_ENDPOINT_ID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:medflow/vertex-medgemma"
+        },
+        {
+          "name": "VERTEX_CXR_ENDPOINT_ID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:medflow/vertex-cxr"
+        },
+        {
+          "name": "VERTEX_MEDSIGLIP_ENDPOINT_ID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:medflow/vertex-medsiglip"
+        },
+        {
+          "name": "VERTEX_HEAR_ENDPOINT_ID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:medflow/vertex-hear"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/medflow-backend",
+          "awslogs-region": "us-east-1",
+          "awslogs-stream-prefix": "ecs"
+        }
+      },
+      "healthCheck": {
+        "command": [
+          "CMD-SHELL",
+          "curl -f http://localhost:8000/api/health || exit 1"
+        ],
+        "interval": 30,
+        "timeout": 10,
+        "retries": 3,
+        "startPeriod": 60
+      }
+    }
+  ]
+}

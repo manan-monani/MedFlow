@@ -1,11 +1,12 @@
 """
 MedFlow Configuration
 Environment-based configuration using pydantic-settings.
-Supports both HuggingFace Inference API and dedicated endpoints.
+Supports HuggingFace Inference API (dev) and Vertex AI Model Garden (production).
 """
 
 from pydantic_settings import BaseSettings
 from functools import lru_cache
+from typing import Optional
 
 
 class Settings(BaseSettings):
@@ -20,26 +21,42 @@ class Settings(BaseSettings):
     # --- Database ---
     DATABASE_URL: str = "sqlite+aiosqlite:///./medflow.db"
 
+    # --- Model Backend ---
+    # "huggingface" = HF Inference API (default, free for dev)
+    # "vertex_ai"   = Google Vertex AI Model Garden (production)
+    MODEL_BACKEND: str = "huggingface"
+
     # --- HuggingFace ---
     HF_TOKEN: str = ""
 
-    # --- Model Endpoints ---
-    # MedGemma: Primary clinical reasoning model
-    # Options: "google/medgemma-4b-it" (HF Serverless) or a dedicated endpoint URL
-    MEDGEMMA_MODEL_ID: str = "google/medgemma-4b-it"
-    MEDGEMMA_ENDPOINT: str = ""  # Leave empty to use HF Serverless Inference API
+    # --- Google Cloud / Vertex AI ---
+    GCP_PROJECT_ID: str = ""
+    GCP_LOCATION: str = "us-central1"
+    GOOGLE_APPLICATION_CREDENTIALS: Optional[str] = None  # Path to service account JSON
 
-    # MedASR: Medical speech recognition
+    # Vertex AI Endpoint IDs (from Model Garden deployments)
+    VERTEX_MEDGEMMA_ENDPOINT_ID: str = ""
+    VERTEX_MEDGEMMA_27B_ENDPOINT_ID: str = ""  # For deep reasoning (optional)
+    VERTEX_MEDASR_ENDPOINT_ID: str = ""
+    VERTEX_CXR_ENDPOINT_ID: str = ""
+    VERTEX_MEDSIGLIP_ENDPOINT_ID: str = ""
+    VERTEX_HEAR_ENDPOINT_ID: str = ""
+
+    # --- HuggingFace Model IDs (used when MODEL_BACKEND=huggingface) ---
+    MEDGEMMA_MODEL_ID: str = "google/medgemma-4b-it"
+    MEDGEMMA_ENDPOINT: str = ""  # Leave empty for HF Serverless API
+
     MEDASR_MODEL_ID: str = "google/medasr"
     MEDASR_ENDPOINT: str = ""
 
-    # CXR Foundation: Chest X-ray embeddings
     CXR_MODEL_ID: str = "google/cxr-foundation"
     CXR_ENDPOINT: str = ""
 
-    # MedSigLIP: Medical image-text classification
     MEDSIGLIP_MODEL_ID: str = "google/medsiglip-base-patch16-224"
     MEDSIGLIP_ENDPOINT: str = ""
+
+    HEAR_MODEL_ID: str = "google/hear"
+    HEAR_ENDPOINT: str = ""
 
     # --- Inference Settings ---
     MAX_NEW_TOKENS: int = 1024
@@ -49,6 +66,7 @@ class Settings(BaseSettings):
     # --- Feature Flags ---
     ENABLE_MEDASR: bool = False  # Set True when MedASR endpoint is available
     ENABLE_IMAGING: bool = True
+    ENABLE_HEAR: bool = False  # Set True when HeAR endpoint is available
     ENABLE_FHIR_EXPORT: bool = True
 
     model_config = {

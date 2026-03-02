@@ -1,13 +1,12 @@
 """
 MedGemma API Client
-Connects to MedGemma (4B or 27B) via HuggingFace Inference API or dedicated endpoint.
+Connects to MedGemma (4B or 27B) via HuggingFace Inference API or Google Vertex AI.
 This is the primary clinical reasoning model for SOAP generation, diagnosis, and guidelines.
 """
 
 import json
 import logging
 from typing import Optional
-from huggingface_hub import InferenceClient, AsyncInferenceClient
 from config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -15,26 +14,34 @@ logger = logging.getLogger(__name__)
 
 class MedGemmaClient:
     """
-    Client for Google's MedGemma model via HuggingFace.
-    Supports both serverless (free) and dedicated endpoint modes.
+    Client for Google's MedGemma model.
+    Supports HuggingFace (free/dev) and Vertex AI Model Garden (production).
     """
 
     def __init__(self):
         settings = get_settings()
         self.model_id = settings.MEDGEMMA_MODEL_ID
-        endpoint = settings.MEDGEMMA_ENDPOINT or None
-
-        # Use dedicated endpoint URL if provided, otherwise serverless
-        self.client = AsyncInferenceClient(
-            model=endpoint or self.model_id,
-            token=settings.HF_TOKEN,
-        )
+        self.backend = settings.MODEL_BACKEND
         self.max_tokens = settings.MAX_NEW_TOKENS
         self.temperature = settings.TEMPERATURE
         self.top_p = settings.TOP_P
 
-        mode = "Dedicated Endpoint" if endpoint else "Serverless API"
-        logger.info(f"MedGemma client initialized: {self.model_id} ({mode})")
+        if self.backend == "vertex_ai":
+            from models.vertex_ai_base import VertexAIClient
+            self.vertex_client = VertexAIClient()
+            self.vertex_endpoint_id = settings.VERTEX_MEDGEMMA_ENDPOINT_ID
+            self.hf_client = None
+            logger.info(f"MedGemma client initialized: Vertex AI (endpoint={self.vertex_endpoint_id})")
+        else:
+            from huggingface_hub import AsyncInferenceClient
+            endpoint = settings.MEDGEMMA_ENDPOINT or None
+            self.hf_client = AsyncInferenceClient(
+                model=endpoint or self.model_id,
+                token=settings.HF_TOKEN,
+            )
+            self.vertex_client = None
+            mode = "Dedicated Endpoint" if endpoint else "Serverless API"
+            logger.info(f"MedGemma client initialized: {self.model_id} ({mode})")
 
     async def generate(
         self,
@@ -63,13 +70,22 @@ class MedGemmaClient:
         messages.append({"role": "user", "content": prompt})
 
         try:
-            response = await self.client.chat_completion(
-                messages=messages,
-                max_tokens=max_tokens or self.max_tokens,
-                temperature=temperature or self.temperature,
-                top_p=self.top_p,
-            )
-            result = response.choices[0].message.content
+            if self.vertex_client:
+                result = await self.vertex_client.chat_completion(
+                    endpoint_id=self.vertex_endpoint_id,
+                    messages=messages,
+                    max_tokens=max_tokens or self.max_tokens,
+                    temperature=temperature or self.temperature,
+                )
+            else:
+                response = await self.hf_client.chat_completion(
+                    messages=messages,
+                    max_tokens=max_tokens or self.max_tokens,
+                    temperature=temperature or self.temperature,
+                    top_p=self.top_p,
+                )
+                result = response.choices[0].message.content
+
             logger.info(f"MedGemma response received ({len(result)} chars)")
             return result
 

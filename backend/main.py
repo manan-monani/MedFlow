@@ -25,6 +25,7 @@ from services.session_service import (
 from services.fhir_service import generate_fhir_bundle
 from models.medgemma_client import get_medgemma_client
 from models.medasr_client import get_medasr_client
+from models.hear_client import get_hear_client
 from schemas.session import SessionCreate
 
 # Configure logging
@@ -45,9 +46,11 @@ async def lifespan(app: FastAPI):
     logger.info("=" * 60)
     logger.info(f"  MedFlow v{settings.APP_VERSION} Starting")
     logger.info(f"  Debug: {settings.DEBUG}")
+    logger.info(f"  Model Backend: {settings.MODEL_BACKEND}")
     logger.info(f"  MedGemma: {settings.MEDGEMMA_MODEL_ID}")
     logger.info(f"  MedASR: {'Enabled' if settings.ENABLE_MEDASR else 'Disabled (Browser WebSpeech)'}")
     logger.info(f"  Imaging: {'Enabled' if settings.ENABLE_IMAGING else 'Disabled'}")
+    logger.info(f"  HeAR: {'Enabled' if settings.ENABLE_HEAR else 'Disabled'}")
     logger.info("=" * 60)
     yield
     logger.info("MedFlow shutting down")
@@ -86,11 +89,13 @@ async def root():
     return {
         "name": "MedFlow API",
         "version": settings.APP_VERSION,
+        "model_backend": settings.MODEL_BACKEND,
         "powered_by": [
             "MedGemma (Clinical Reasoning)",
             "MedASR (Medical Speech Recognition)",
             "CXR Foundation (Chest X-Ray Analysis)",
             "MedSigLIP (Medical Image Classification)",
+            "HeAR (Respiratory Audio Analysis)",
         ],
         "status": "operational",
     }
@@ -109,10 +114,12 @@ async def health_check():
     return {
         "status": "healthy",
         "timestamp": datetime.utcnow().isoformat(),
+        "backend": settings.MODEL_BACKEND,
         "models": {
             "medgemma": medgemma_ok,
             "medasr": settings.ENABLE_MEDASR,
             "imaging": settings.ENABLE_IMAGING,
+            "hear": settings.ENABLE_HEAR,
         }
     }
 
@@ -157,15 +164,16 @@ async def analyze_session(
     transcript: str = Form(...),
     chief_complaint: str = Form(""),
     image: Optional[UploadFile] = File(None),
+    lung_audio: Optional[UploadFile] = File(None),
 ):
     """
     Run the full MedFlow agent pipeline on a clinical transcript.
 
-    This is the main endpoint that triggers all 4 agents:
+    This is the main endpoint that triggers all agents:
     1. Scribe Agent → SOAP Note
     2. Reasoning Agent → Differential Diagnosis 
     3. Guideline Agent → Compliance Check
-    4. Imaging Agent → Image Analysis (if image provided)
+    4. Imaging Agent → Image Analysis (if image provided) + HeAR (if audio provided)
     """
     session = get_session(session_id)
     if not session:
@@ -178,6 +186,13 @@ async def analyze_session(
         import base64
         image_bytes = await image.read()
         image_base64 = base64.b64encode(image_bytes).decode("utf-8")
+
+    # Process lung audio if provided
+    audio_base64 = None
+    if lung_audio:
+        import base64
+        audio_bytes = await lung_audio.read()
+        audio_base64 = base64.b64encode(audio_bytes).decode("utf-8")
 
     # WebSocket callback for real-time updates
     ws = active_connections.get(session_id)
@@ -204,6 +219,7 @@ async def analyze_session(
         chief_complaint=chief_complaint,
         image_base64=image_base64,
         imaging_modality=imaging_modality,
+        audio_base64=audio_base64,
         status_callback=status_callback,
     )
 
@@ -215,6 +231,7 @@ async def analyze_session(
         "diagnoses": result.get("diagnoses"),
         "guideline_results": result.get("guideline_results"),
         "imaging_results": result.get("imaging_results"),
+        "hear_results": result.get("hear_results"),
         "status": "completed",
     })
 
@@ -232,6 +249,7 @@ async def analyze_session(
         "diagnoses": result.get("diagnoses"),
         "guideline_results": result.get("guideline_results"),
         "imaging_results": result.get("imaging_results"),
+        "hear_results": result.get("hear_results"),
         "errors": result.get("errors", []),
         "completed_agents": result.get("completed_agents", []),
     }
@@ -259,6 +277,18 @@ async def chat_with_medgemma(prompt: str = Form(...), system_prompt: str = Form(
         system_prompt=system_prompt or "You are a helpful medical AI assistant.",
     )
     return {"response": response}
+
+
+@app.post("/api/analyze-audio")
+async def analyze_lung_audio(audio: UploadFile = File(...)):
+    """Analyze lung audio using HeAR model (standalone endpoint)."""
+    if not settings.ENABLE_HEAR:
+        raise HTTPException(status_code=400, detail="HeAR model is not enabled. Set ENABLE_HEAR=true in .env")
+
+    hear = get_hear_client()
+    audio_bytes = await audio.read()
+    result = await hear.classify(audio_bytes)
+    return result
 
 
 # ================================================

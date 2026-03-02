@@ -1,13 +1,12 @@
 """
 MedSigLIP API Client
 Connects to Google's MedSigLIP model for medical image-text understanding.
-Enables zero-shot classification across radiology, dermatology, pathology.
+Supports HuggingFace (dev) and Vertex AI Model Garden (production).
 """
 
 import logging
 import base64
 from typing import Optional
-from huggingface_hub import AsyncInferenceClient
 from config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -49,17 +48,29 @@ class MedSigLIPClient:
         settings = get_settings()
         self.model_id = settings.MEDSIGLIP_MODEL_ID
         self.enabled = settings.ENABLE_IMAGING
-        endpoint = settings.MEDSIGLIP_ENDPOINT or None
+        self.backend = settings.MODEL_BACKEND
 
-        if self.enabled:
-            self.client = AsyncInferenceClient(
+        if not self.enabled:
+            self.hf_client = None
+            self.vertex_client = None
+            logger.info("MedSigLIP disabled")
+            return
+
+        if self.backend == "vertex_ai":
+            from models.vertex_ai_base import VertexAIClient
+            self.vertex_client = VertexAIClient()
+            self.vertex_endpoint_id = settings.VERTEX_MEDSIGLIP_ENDPOINT_ID
+            self.hf_client = None
+            logger.info(f"MedSigLIP client initialized: Vertex AI (endpoint={self.vertex_endpoint_id})")
+        else:
+            from huggingface_hub import AsyncInferenceClient
+            endpoint = settings.MEDSIGLIP_ENDPOINT or None
+            self.hf_client = AsyncInferenceClient(
                 model=endpoint or self.model_id,
                 token=settings.HF_TOKEN,
             )
+            self.vertex_client = None
             logger.info(f"MedSigLIP client initialized: {self.model_id}")
-        else:
-            self.client = None
-            logger.info("MedSigLIP disabled")
 
     async def zero_shot_classify(
         self,
@@ -78,7 +89,7 @@ class MedSigLIPClient:
         Returns:
             List of dicts with 'label' and 'score', sorted by score descending
         """
-        if not self.enabled or self.client is None:
+        if not self.enabled or (self.hf_client is None and self.vertex_client is None):
             return []
 
         # Select appropriate labels
@@ -89,17 +100,38 @@ class MedSigLIPClient:
                 candidate_labels = CHEST_XRAY_LABELS
 
         try:
-            results = await self.client.zero_shot_image_classification(
-                image_bytes,
-                candidate_labels=candidate_labels,
-            )
-            classifications = sorted(
-                [{"label": r.label, "score": round(r.score, 4)} for r in results],
-                key=lambda x: x["score"],
-                reverse=True,
-            )
-            logger.info(f"MedSigLIP classification: top={classifications[0] if classifications else 'none'}")
-            return classifications
+            if self.vertex_client:
+                image_b64 = base64.b64encode(image_bytes).decode("utf-8")
+                result = await self.vertex_client.predict(
+                    endpoint_id=self.vertex_endpoint_id,
+                    instances=[{
+                        "image_bytes": {"b64": image_b64},
+                        "candidate_labels": candidate_labels,
+                    }],
+                )
+                predictions = result.get("predictions", [])
+                classifications = []
+                for pred in predictions:
+                    if isinstance(pred, dict):
+                        classifications.append({
+                            "label": pred.get("label", "unknown"),
+                            "score": round(pred.get("score", 0.0), 4),
+                        })
+                classifications.sort(key=lambda x: x["score"], reverse=True)
+                logger.info(f"MedSigLIP classification (Vertex AI): top={classifications[0] if classifications else 'none'}")
+                return classifications
+            else:
+                results = await self.hf_client.zero_shot_image_classification(
+                    image_bytes,
+                    candidate_labels=candidate_labels,
+                )
+                classifications = sorted(
+                    [{"label": r.label, "score": round(r.score, 4)} for r in results],
+                    key=lambda x: x["score"],
+                    reverse=True,
+                )
+                logger.info(f"MedSigLIP classification: top={classifications[0] if classifications else 'none'}")
+                return classifications
 
         except Exception as e:
             logger.error(f"MedSigLIP classification error: {e}")
