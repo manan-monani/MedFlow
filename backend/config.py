@@ -1,7 +1,7 @@
 """
 MedFlow Configuration
 Environment-based configuration using pydantic-settings.
-Supports HuggingFace Inference API (dev) and Vertex AI Model Garden (production).
+Supports HuggingFace Inference API (dev), Vertex AI Model Garden, and AWS SageMaker (production).
 """
 
 from pydantic_settings import BaseSettings
@@ -24,7 +24,16 @@ class Settings(BaseSettings):
     # --- Model Backend ---
     # "huggingface" = HF Inference API (default, free for dev)
     # "vertex_ai"   = Google Vertex AI Model Garden (production)
+    # "sagemaker"   = AWS SageMaker endpoints (production)
     MODEL_BACKEND: str = "huggingface"
+
+    # --- AWS (used when MODEL_BACKEND=sagemaker) ---
+    AWS_REGION: str = "us-east-1"
+    SAGEMAKER_MEDGEMMA_ENDPOINT: str = ""
+    SAGEMAKER_CXR_ENDPOINT: str = ""
+    SAGEMAKER_MEDSIGLIP_ENDPOINT: str = ""
+    SAGEMAKER_HEAR_ENDPOINT: str = ""
+    SAGEMAKER_MEDASR_ENDPOINT: str = ""
 
     # --- HuggingFace ---
     HF_TOKEN: str = ""

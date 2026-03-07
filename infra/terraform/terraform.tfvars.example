@@ -1,0 +1,37 @@
+# ============================================================
+# MedFlow — Example Terraform Variables
+# Copy to terraform.tfvars and fill in your values
+# ============================================================
+
+# General
+project_name = "medflow"
+environment  = "prod"
+aws_region   = "us-east-1"
+domain_name  = "medflow.example.com"
+
+# ACM Certificate ARN for HTTPS (create in AWS Certificate Manager)
+# certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+
+# HuggingFace token (used as fallback model backend)
+hf_token = ""
+
+# Database
+db_instance_class = "db.t3.micro"
+
+# ECS Scaling
+backend_desired_count  = 2
+frontend_desired_count = 2
+backend_cpu            = 1024  # 1 vCPU
+backend_memory         = 2048  # 2 GB
+frontend_cpu           = 512   # 0.5 vCPU
+frontend_memory        = 1024  # 1 GB
+
+# SageMaker Models — set to true to deploy each model
+deploy_medgemma  = true
+deploy_cxr       = true
+deploy_medsiglip = true
+deploy_hear      = false
+deploy_medasr    = false
+
+# MedGemma needs a GPU instance (ml.g5.2xlarge recommended for 4B model)
+medgemma_instance_type = "ml.g5.2xlarge"

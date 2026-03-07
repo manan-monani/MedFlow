@@ -31,11 +31,18 @@ class CXRClient:
             logger.info("CXR Foundation disabled")
             return
 
-        if self.backend == "vertex_ai":
+        self.sagemaker_client = None
+        self.vertex_client = None
+        self.hf_client = None
+
+        if self.backend == "sagemaker":
+            from models.sagemaker_client import SageMakerClient
+            self.sagemaker_client = SageMakerClient(settings.SAGEMAKER_CXR_ENDPOINT)
+            logger.info(f"CXR Foundation client initialized: SageMaker (endpoint={settings.SAGEMAKER_CXR_ENDPOINT})")
+        elif self.backend == "vertex_ai":
             from models.vertex_ai_base import VertexAIClient
             self.vertex_client = VertexAIClient()
             self.vertex_endpoint_id = settings.VERTEX_CXR_ENDPOINT_ID
-            self.hf_client = None
             logger.info(f"CXR Foundation client initialized: Vertex AI (endpoint={self.vertex_endpoint_id})")
         else:
             from huggingface_hub import AsyncInferenceClient
@@ -44,7 +51,6 @@ class CXRClient:
                 model=endpoint or self.model_id,
                 token=settings.HF_TOKEN,
             )
-            self.vertex_client = None
             logger.info(f"CXR Foundation client initialized: {self.model_id}")
 
     async def get_embeddings(self, image_bytes: bytes) -> Optional[list[float]]:
@@ -57,12 +63,22 @@ class CXRClient:
         Returns:
             List of float embeddings, or None if extraction fails
         """
-        if not self.enabled or (self.hf_client is None and self.vertex_client is None):
+        if not self.enabled or (self.hf_client is None and self.vertex_client is None and self.sagemaker_client is None):
             logger.warning("CXR Foundation not enabled")
             return None
 
         try:
-            if self.vertex_client:
+            if self.sagemaker_client:
+                image_b64 = base64.b64encode(image_bytes).decode("utf-8")
+                result = await self.sagemaker_client.feature_extraction(
+                    {"image_bytes": {"b64": image_b64}}
+                )
+                if isinstance(result, list) and len(result) > 0:
+                    embeddings = result[0] if isinstance(result[0], list) else result
+                    logger.info(f"CXR embeddings extracted (SageMaker): {len(embeddings)} dimensions")
+                    return embeddings
+                return None
+            elif self.vertex_client:
                 image_b64 = base64.b64encode(image_bytes).decode("utf-8")
                 result = await self.vertex_client.predict(
                     endpoint_id=self.vertex_endpoint_id,
@@ -101,11 +117,26 @@ class CXRClient:
         Returns:
             List of dicts with 'label' and 'score'
         """
-        if not self.enabled or (self.hf_client is None and self.vertex_client is None):
+        if not self.enabled or (self.hf_client is None and self.vertex_client is None and self.sagemaker_client is None):
             return []
 
         try:
-            if self.vertex_client:
+            if self.sagemaker_client:
+                image_b64 = base64.b64encode(image_bytes).decode("utf-8")
+                result = await self.sagemaker_client.invoke_async(
+                    {"image_bytes": {"b64": image_b64}, "task": "classification"}
+                )
+                classifications = []
+                preds = result if isinstance(result, list) else result.get("predictions", [])
+                for pred in preds:
+                    if isinstance(pred, dict):
+                        classifications.append({
+                            "label": pred.get("label", "unknown"),
+                            "score": round(pred.get("score", 0.0), 4),
+                        })
+                logger.info(f"CXR classification (SageMaker): {len(classifications)} findings")
+                return classifications
+            elif self.vertex_client:
                 image_b64 = base64.b64encode(image_bytes).decode("utf-8")
                 result = await self.vertex_client.predict(
                     endpoint_id=self.vertex_endpoint_id,

@@ -151,7 +151,15 @@ class HearClient:
             logger.info("HeAR disabled")
             return
 
-        if self.backend == "vertex_ai":
+        self.sagemaker_client = None
+        self.vertex_client = None
+        self.hf_client = None
+
+        if self.backend == "sagemaker":
+            from models.sagemaker_client import SageMakerClient
+            self.sagemaker_client = SageMakerClient(settings.SAGEMAKER_HEAR_ENDPOINT)
+            logger.info("HeAR client initialized (SageMaker)")
+        elif self.backend == "vertex_ai":
             from models.vertex_ai_base import VertexAIClient
             self.vertex_client = VertexAIClient(
                 project_id=settings.GCP_PROJECT_ID,
@@ -187,7 +195,16 @@ class HearClient:
         audio_b64 = preprocess_audio_bytes(audio_bytes)
 
         try:
-            if self.backend == "vertex_ai":
+            if self.backend == "sagemaker":
+                response = await self.sagemaker_client.feature_extraction(
+                    {"input_bytes": audio_b64}
+                )
+                if isinstance(response, list) and len(response) > 0:
+                    embedding = response[0] if isinstance(response[0], list) else response
+                    logger.info(f"HeAR embedding extracted (SageMaker): {len(embedding)} dimensions")
+                    return embedding
+                return None
+            elif self.backend == "vertex_ai":
                 response = await self.vertex_client.predict(
                     instances=[{"input_bytes": audio_b64}]
                 )

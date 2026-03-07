@@ -1,7 +1,7 @@
 """
 MedGemma API Client
-Connects to MedGemma (4B or 27B) via HuggingFace Inference API or Google Vertex AI.
-This is the primary clinical reasoning model for SOAP generation, diagnosis, and guidelines.
+Connects to MedGemma (4B or 27B) via HuggingFace Inference API, Google Vertex AI,
+or AWS SageMaker. Primary clinical reasoning model for SOAP generation, diagnosis, and guidelines.
 """
 
 import json
@@ -25,12 +25,18 @@ class MedGemmaClient:
         self.max_tokens = settings.MAX_NEW_TOKENS
         self.temperature = settings.TEMPERATURE
         self.top_p = settings.TOP_P
+        self.sagemaker_client = None
+        self.vertex_client = None
+        self.hf_client = None
 
-        if self.backend == "vertex_ai":
+        if self.backend == "sagemaker":
+            from models.sagemaker_client import SageMakerClient
+            self.sagemaker_client = SageMakerClient(settings.SAGEMAKER_MEDGEMMA_ENDPOINT)
+            logger.info(f"MedGemma client initialized: SageMaker (endpoint={settings.SAGEMAKER_MEDGEMMA_ENDPOINT})")
+        elif self.backend == "vertex_ai":
             from models.vertex_ai_base import VertexAIClient
             self.vertex_client = VertexAIClient()
             self.vertex_endpoint_id = settings.VERTEX_MEDGEMMA_ENDPOINT_ID
-            self.hf_client = None
             logger.info(f"MedGemma client initialized: Vertex AI (endpoint={self.vertex_endpoint_id})")
         else:
             from huggingface_hub import AsyncInferenceClient
@@ -39,7 +45,6 @@ class MedGemmaClient:
                 model=endpoint or self.model_id,
                 token=settings.HF_TOKEN,
             )
-            self.vertex_client = None
             mode = "Dedicated Endpoint" if endpoint else "Serverless API"
             logger.info(f"MedGemma client initialized: {self.model_id} ({mode})")
 
@@ -70,7 +75,13 @@ class MedGemmaClient:
         messages.append({"role": "user", "content": prompt})
 
         try:
-            if self.vertex_client:
+            if self.sagemaker_client:
+                result = await self.sagemaker_client.chat_completion(
+                    messages=messages,
+                    max_tokens=max_tokens or self.max_tokens,
+                    temperature=temperature or self.temperature,
+                )
+            elif self.vertex_client:
                 result = await self.vertex_client.chat_completion(
                     endpoint_id=self.vertex_endpoint_id,
                     messages=messages,

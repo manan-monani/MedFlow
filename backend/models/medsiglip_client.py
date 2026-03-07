@@ -56,11 +56,18 @@ class MedSigLIPClient:
             logger.info("MedSigLIP disabled")
             return
 
-        if self.backend == "vertex_ai":
+        self.sagemaker_client = None
+        self.vertex_client = None
+        self.hf_client = None
+
+        if self.backend == "sagemaker":
+            from models.sagemaker_client import SageMakerClient
+            self.sagemaker_client = SageMakerClient(settings.SAGEMAKER_MEDSIGLIP_ENDPOINT)
+            logger.info(f"MedSigLIP client initialized: SageMaker (endpoint={settings.SAGEMAKER_MEDSIGLIP_ENDPOINT})")
+        elif self.backend == "vertex_ai":
             from models.vertex_ai_base import VertexAIClient
             self.vertex_client = VertexAIClient()
             self.vertex_endpoint_id = settings.VERTEX_MEDSIGLIP_ENDPOINT_ID
-            self.hf_client = None
             logger.info(f"MedSigLIP client initialized: Vertex AI (endpoint={self.vertex_endpoint_id})")
         else:
             from huggingface_hub import AsyncInferenceClient
@@ -69,7 +76,6 @@ class MedSigLIPClient:
                 model=endpoint or self.model_id,
                 token=settings.HF_TOKEN,
             )
-            self.vertex_client = None
             logger.info(f"MedSigLIP client initialized: {self.model_id}")
 
     async def zero_shot_classify(
@@ -89,7 +95,7 @@ class MedSigLIPClient:
         Returns:
             List of dicts with 'label' and 'score', sorted by score descending
         """
-        if not self.enabled or (self.hf_client is None and self.vertex_client is None):
+        if not self.enabled or (self.hf_client is None and self.vertex_client is None and self.sagemaker_client is None):
             return []
 
         # Select appropriate labels
@@ -100,7 +106,24 @@ class MedSigLIPClient:
                 candidate_labels = CHEST_XRAY_LABELS
 
         try:
-            if self.vertex_client:
+            if self.sagemaker_client:
+                image_b64 = base64.b64encode(image_bytes).decode("utf-8")
+                result = await self.sagemaker_client.invoke_async({
+                    "image_bytes": {"b64": image_b64},
+                    "candidate_labels": candidate_labels,
+                })
+                classifications = []
+                preds = result if isinstance(result, list) else result.get("predictions", [])
+                for pred in preds:
+                    if isinstance(pred, dict):
+                        classifications.append({
+                            "label": pred.get("label", "unknown"),
+                            "score": round(pred.get("score", 0.0), 4),
+                        })
+                classifications.sort(key=lambda x: x["score"], reverse=True)
+                logger.info(f"MedSigLIP classification (SageMaker): top={classifications[0] if classifications else 'none'}")
+                return classifications
+            elif self.vertex_client:
                 image_b64 = base64.b64encode(image_bytes).decode("utf-8")
                 result = await self.vertex_client.predict(
                     endpoint_id=self.vertex_endpoint_id,

@@ -30,11 +30,18 @@ class MedASRClient:
             logger.info("MedASR disabled — using browser Web Speech API transcription")
             return
 
-        if self.backend == "vertex_ai":
+        self.sagemaker_client = None
+        self.vertex_client = None
+        self.hf_client = None
+
+        if self.backend == "sagemaker":
+            from models.sagemaker_client import SageMakerClient
+            self.sagemaker_client = SageMakerClient(settings.SAGEMAKER_MEDASR_ENDPOINT)
+            logger.info(f"MedASR client initialized: SageMaker (endpoint={settings.SAGEMAKER_MEDASR_ENDPOINT})")
+        elif self.backend == "vertex_ai":
             from models.vertex_ai_base import VertexAIClient
             self.vertex_client = VertexAIClient()
             self.vertex_endpoint_id = settings.VERTEX_MEDASR_ENDPOINT_ID
-            self.hf_client = None
             logger.info(f"MedASR client initialized: Vertex AI (endpoint={self.vertex_endpoint_id})")
         else:
             from huggingface_hub import AsyncInferenceClient
@@ -43,7 +50,6 @@ class MedASRClient:
                 model=endpoint or self.model_id,
                 token=settings.HF_TOKEN,
             )
-            self.vertex_client = None
             mode = "Dedicated Endpoint" if endpoint else "Serverless API"
             logger.info(f"MedASR client initialized: {self.model_id} ({mode})")
 
@@ -57,7 +63,7 @@ class MedASRClient:
         Returns:
             Dict with 'text' (transcribed text) and 'model' (which model was used)
         """
-        if not self.enabled or (self.hf_client is None and self.vertex_client is None):
+        if not self.enabled or (self.hf_client is None and self.vertex_client is None and self.sagemaker_client is None):
             return {
                 "text": "",
                 "model": "browser_webspeech",
@@ -65,7 +71,13 @@ class MedASRClient:
             }
 
         try:
-            if self.vertex_client:
+            if self.sagemaker_client:
+                audio_b64 = base64.b64encode(audio_bytes).decode("utf-8")
+                result = await self.sagemaker_client.invoke_async(
+                    {"audio_bytes": {"b64": audio_b64}}
+                )
+                transcript = result.get("text", "") if isinstance(result, dict) else str(result)
+            elif self.vertex_client:
                 audio_b64 = base64.b64encode(audio_bytes).decode("utf-8")
                 result = await self.vertex_client.predict(
                     endpoint_id=self.vertex_endpoint_id,
